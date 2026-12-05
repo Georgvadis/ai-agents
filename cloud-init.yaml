@@ -1,0 +1,11 @@
+#cloud-config
+# Paste this into the "User Data" / "Cloud-init" field when creating an Ubuntu 26.04 LTS VPS
+# (Hetzner, DigitalOcean, Vultr, Timeweb, Selectel, etc.).
+
+package_update: true
+
+runcmd:
+  - |
+    curl -fsSL https://raw.githubusercontent.com/Georgvadis/ai-agents/main/setup.sh \
+      | bash -s -- --user dev --swap 4G \
+      > /var/log/ai-agents-setup.log 2>&1
