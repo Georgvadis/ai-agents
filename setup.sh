@@ -109,12 +109,16 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 
+apt_get() {
+  apt-get -o DPkg::Lock::Timeout=180 "$@"
+}
+
 # ---------------------------------------------------------------------------
 # 1. Base packages
 # ---------------------------------------------------------------------------
 log "Updating apt and installing base packages..."
-apt-get update -y
-apt-get install -y --no-install-recommends \
+apt_get update -y
+apt_get install -y --no-install-recommends \
   ca-certificates \
   curl \
   git \
@@ -288,7 +292,7 @@ fi
 if [[ "$NEED_NODE" == true ]]; then
   log "Installing Node.js 24.x LTS..."
   curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
-  apt-get install -y nodejs
+  apt_get install -y nodejs
 fi
 
 if ! command -v gh >/dev/null 2>&1; then
@@ -298,8 +302,8 @@ if ! command -v gh >/dev/null 2>&1; then
   chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list
-  apt-get update -y
-  apt-get install -y gh
+  apt_get update -y
+  apt_get install -y gh
 fi
 
 if [[ "$INSTALL_DOCKER" == true ]]; then
