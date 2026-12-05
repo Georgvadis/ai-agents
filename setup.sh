@@ -6,6 +6,9 @@ set -euo pipefail
 # tmux auto-attach, and AI CLI agents (Claude Code, Codex CLI, Gemini CLI).
 
 TARGET_USER="${AI_USER:-dev}"
+USER_PASSWORD="${AI_PASSWORD:-}"
+RESET_PASSWORD=false
+SSH_ONLY=false
 SWAP_SIZE="${SWAP_SIZE:-4G}"
 WITH_TAILSCALE=false
 WITH_CODE_SERVER=false
@@ -21,6 +24,9 @@ with tmux persistence.
 
 Options:
   --user <name>         Target non-root username (default: dev, env: AI_USER)
+  --password <pass>     Set explicit password (default: auto-generated for new user, env: AI_PASSWORD)
+  --reset-password      Generate/set password even if user already exists
+  --ssh-only            Disable SSH password login (requires existing SSH key)
   --swap <size>         Swapfile size, e.g. 2G, 4G, or 0 to disable (default: 4G, env: SWAP_SIZE)
   --with-tailscale      Install Tailscale for private mesh SSH access
   --with-code-server    Install code-server (VS Code in browser on 127.0.0.1:8080)
@@ -48,6 +54,19 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || die "--user requires a value"
       TARGET_USER="$2"
       shift 2
+      ;;
+    --password)
+      [[ $# -ge 2 ]] || die "--password requires a value"
+      USER_PASSWORD="$2"
+      shift 2
+      ;;
+    --reset-password)
+      RESET_PASSWORD=true
+      shift
+      ;;
+    --ssh-only)
+      SSH_ONLY=true
+      shift
       ;;
     --swap)
       [[ $# -ge 2 ]] || die "--swap requires a value"
@@ -140,12 +159,28 @@ fi
 # 3. User creation & SSH key copy
 # ---------------------------------------------------------------------------
 TARGET_HOME="/home/${TARGET_USER}"
+CREATED_NEW_USER=false
+PASSWORD_DISPLAY=""
 
 if id -u "$TARGET_USER" >/dev/null 2>&1; then
   log "User '${TARGET_USER}' already exists."
 else
   log "Creating user '${TARGET_USER}'..."
   useradd -m -s /bin/bash "$TARGET_USER"
+  CREATED_NEW_USER=true
+fi
+
+if [[ "$CREATED_NEW_USER" == true || "$RESET_PASSWORD" == true || -n "$USER_PASSWORD" ]]; then
+  if [[ -z "$USER_PASSWORD" ]]; then
+    if command -v openssl >/dev/null 2>&1; then
+      USER_PASSWORD=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 20)
+    else
+      USER_PASSWORD=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)
+    fi
+  fi
+  printf '%s:%s\n' "$TARGET_USER" "$USER_PASSWORD" | chpasswd
+  PASSWORD_DISPLAY="$USER_PASSWORD"
+  log "Password configured for '${TARGET_USER}'."
 fi
 
 usermod -aG sudo "$TARGET_USER"
@@ -204,21 +239,38 @@ EOF
 systemctl enable --now fail2ban
 systemctl restart fail2ban
 
-if [[ -s "${TARGET_HOME}/.ssh/authorized_keys" ]]; then
-  log "Hardening SSH (disabling password login; SSH keys verified)..."
-  mkdir -p /etc/ssh/sshd_config.d
-  cat > /etc/ssh/sshd_config.d/99-ai-agents-hardening.conf <<'EOF'
+rm -f /etc/ssh/sshd_config.d/99-ai-agents-hardening.conf
+mkdir -p /etc/ssh/sshd_config.d
+
+if [[ "$SSH_ONLY" == true ]]; then
+  if [[ -s "${TARGET_HOME}/.ssh/authorized_keys" ]]; then
+    log "Configuring SSH (--ssh-only: disabling password login; SSH keys verified)..."
+    cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
 PasswordAuthentication no
 PermitRootLogin prohibit-password
 EOF
-  if sshd -t 2>/dev/null; then
-    systemctl reload ssh.service 2>/dev/null || systemctl restart ssh.socket 2>/dev/null || systemctl reload sshd 2>/dev/null || true
   else
-    warn "sshd -t check failed; removing hardening drop-in to avoid lockout."
-    rm -f /etc/ssh/sshd_config.d/99-ai-agents-hardening.conf
+    warn "--ssh-only requested, but no SSH keys found in ${TARGET_HOME}/.ssh/authorized_keys — keeping password login enabled to prevent lockout."
+    cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
   fi
 else
-  warn "No SSH keys found in ${TARGET_HOME}/.ssh/authorized_keys — keeping PasswordAuthentication enabled to prevent lockout."
+  log "Configuring SSH (enabling password login for ${TARGET_USER}, protected by fail2ban)..."
+  cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
+fi
+
+if sshd -t 2>/dev/null; then
+  systemctl reload ssh.service 2>/dev/null || systemctl restart ssh.socket 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+else
+  warn "sshd -t check failed; removing 01-ai-agents-ssh.conf to avoid lockout."
+  rm -f /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf
 fi
 
 # ---------------------------------------------------------------------------
@@ -393,6 +445,10 @@ fi
 # ---------------------------------------------------------------------------
 PUBLIC_IP=$(curl -fsSL --max-time 3 https://ifconfig.co 2>/dev/null || hostname -I | awk '{print $1}')
 
+if [[ -z "$PASSWORD_DISPLAY" ]]; then
+  PASSWORD_DISPLAY="(unchanged — run with --reset-password to generate a new one)"
+fi
+
 cat <<EOF
 
 ====================================================================
@@ -403,16 +459,22 @@ cat <<EOF
  Projects:     ${TARGET_HOME}/projects
  Agents:       claude, codex, gemini (update anytime via: ai-update)
 
- Next steps:
-   1. Connect via SSH:
-      ssh ${TARGET_USER}@${PUBLIC_IP}
+ --- Copy & send to user -------------------------------------------
+ SSH:          ssh ${TARGET_USER}@${PUBLIC_IP}
+ Login:        ${TARGET_USER}
+ Password:     ${PASSWORD_DISPLAY}
+ -------------------------------------------------------------------
 
-   2. Log in to your personal AI subscriptions (one-time OAuth):
+ Next steps for the user:
+   1. Connect via SSH and change password if desired (passwd)
+      or add an SSH key (ssh-copy-id ${TARGET_USER}@${PUBLIC_IP}).
+
+   2. Log in to personal AI subscriptions (one-time OAuth):
       claude
       codex
       gemini
 
-   3. Your SSH session auto-attaches to tmux ('main').
-      If your connection drops, agents keep running in the background.
+   3. SSH sessions auto-attach to tmux ('main').
+      If connection drops, agents keep running in the background.
 ====================================================================
 EOF

@@ -21,6 +21,9 @@ sudo bash setup.sh
 | Флаг | По умолчанию | Описание |
 |---|---|---|
 | `--user <name>` | `dev` | Имя создаваемого рабочего пользователя (с `sudo`) |
+| `--password <pass>` | автогенерация | Задать пароль вручную (по умолчанию генерируется случайный 20-символьный пароль) |
+| `--reset-password` | выкл | Сгенерировать/обновить пароль, даже если пользователь уже существует |
+| `--ssh-only` | выкл | Отключить вход по паролю в SSH (требует наличия SSH-ключа) |
 | `--swap <size>` | `4G` | Размер swap-файла (`0` — отключить) |
 | `--with-tailscale` | выкл | Установить Tailscale для приватного SSH без публичного порта |
 | `--with-code-server` | выкл | Установить `code-server` (VS Code в браузере на `127.0.0.1:8080`) |
@@ -38,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/Georgvadis/ai-agents/main/setup.sh 
 
 ## Что устанавливается
 
-* **Пользователь и безопасность:** не-root пользователь (`dev`) с копированием SSH-ключей из `/root/.ssh/authorized_keys`, `ufw` (открыт только OpenSSH), `fail2ban` (настроен под `systemd` journal + `ufw` для Ubuntu 26.04), отключение входа по паролю (только если найден хотя бы один SSH-ключ).
+* **Пользователь и безопасность:** не-root пользователь (`dev`) с автоматической генерацией надёжного пароля и готовым блоком `SSH / Login / Password` для передачи пользователю (плюс копирование SSH-ключей из `/root/.ssh/authorized_keys`), `ufw` (открыт только OpenSSH), `fail2ban` (под `systemd` journal + `ufw` для Ubuntu 26.04), `PermitRootLogin prohibit-password`. При необходимости можно запретить вход по паролю флагом `--ssh-only`.
 * **Стек разработки:** `git`, `gh`, `tmux`, `ripgrep`, `jq`, `htop`, `build-essential`, `Node.js 24 LTS`, `Python 3 + uv`, `Docker`, `swap`.
 * **AI CLI-агенты (в `$HOME` пользователя):**
   * `claude` (Claude Code — нативный установщик в `~/.local/bin/claude`)
