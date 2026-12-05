@@ -1,6 +1,6 @@
 # AI Agents VPS Kit
 
-Быстрая настройка чистой Ubuntu 26.04 LTS (также совместимо с 24.04 LTS) VPS под персональное рабочее окружение с **Claude Code**, **OpenAI Codex CLI**, **Gemini CLI** и постоянной сессией `tmux`.
+Быстрая настройка чистой Ubuntu 26.04 LTS (также совместимо с 24.04 LTS) VPS под персональное рабочее окружение с **Claude Code**, **OpenAI Codex CLI**, **Antigravity CLI (`agy`)** и постоянной сессией `tmux`.
 
 ## Быстрый старт (1 команда)
 
@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/Georgvadis/ai-agents/main/setup.sh 
 * **AI CLI-агенты (в `$HOME` пользователя):**
   * `claude` (Claude Code — нативный установщик в `~/.local/bin/claude`)
   * `codex` (`@openai/codex` в `~/.npm-global`)
-  * `gemini` (`@google/gemini-cli` в `~/.npm-global`)
+  * `agy` (Antigravity CLI — нативный установщик в `~/.local/bin/agy`)
   * `ai-update` — скрипт обновления всех трёх агентов одной командой.
 * **Умный `tmux`:** при интерактивном входе по SSH автоматически подключается к сессии `main` (не срабатывает для `scp`, `rsync` и VS Code / Cursor Remote-SSH).
 
@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/Georgvadis/ai-agents/main/setup.sh 
    ```bash
    claude
    codex
-   gemini
+   agy
    ```
 3. Для обновления всех агентов в будущем:
    ```bash

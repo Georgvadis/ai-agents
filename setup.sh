@@ -3,7 +3,7 @@ set -euo pipefail
 
 # AI Agents VPS Provisioning Script (Ubuntu 26.04 LTS / 24.04 LTS / Debian)
 # Sets up an isolated non-root user, firewall, Docker, Node.js, Python/uv,
-# tmux auto-attach, and AI CLI agents (Claude Code, Codex CLI, Gemini CLI).
+# tmux auto-attach, and AI CLI agents (Claude Code, Codex CLI, Antigravity CLI).
 
 TARGET_USER="${AI_USER:-dev}"
 USER_PASSWORD="${AI_PASSWORD:-}"
@@ -19,7 +19,7 @@ usage() {
 Usage: sudo bash setup.sh [OPTIONS]
 
 Provision a clean Ubuntu 26.04 LTS (also compatible with 24.04 LTS / Debian) VPS
-for personal AI coding agents (Claude Code, OpenAI Codex CLI, Gemini CLI)
+for personal AI coding agents (Claude Code, OpenAI Codex CLI, Antigravity CLI (agy))
 with tmux persistence.
 
 Options:
@@ -320,8 +320,11 @@ run_as_user "npm config set prefix '${TARGET_HOME}/.npm-global'"
 log "Installing Claude Code (native installer)..."
 run_as_user "curl -fsSL https://claude.ai/install.sh | bash"
 
-log "Installing OpenAI Codex CLI and Google Gemini CLI..."
-run_as_user "export PATH=\"${TARGET_HOME}/.npm-global/bin:\$PATH\" && npm install -g @openai/codex @google/gemini-cli"
+log "Installing Antigravity CLI (agy)..."
+run_as_user "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+
+log "Installing OpenAI Codex CLI..."
+run_as_user "export PATH=\"${TARGET_HOME}/.npm-global/bin:\$PATH\" && npm install -g @openai/codex"
 
 # ---------------------------------------------------------------------------
 # 7. tmux config, ai-update helper, and .bashrc integration
@@ -366,8 +369,15 @@ else
   curl -fsSL https://claude.ai/install.sh | bash
 fi
 
-echo "Updating Codex CLI and Gemini CLI..."
-npm install -g @openai/codex@latest @google/gemini-cli@latest
+echo "Updating Antigravity CLI (agy)..."
+if command -v agy >/dev/null 2>&1; then
+  agy update || true
+else
+  curl -fsSL https://antigravity.google/cli/install.sh | bash
+fi
+
+echo "Updating OpenAI Codex CLI..."
+npm install -g @openai/codex@latest
 
 echo "All AI CLI agents updated."
 EOF
@@ -480,7 +490,7 @@ cat <<EOF
  User:         ${TARGET_USER} (sudo + docker enabled)
  Home / Data:  ${TARGET_HOME}
  Projects:     ${TARGET_HOME}/projects
- Agents:       claude, codex, gemini (update anytime via: ai-update)
+ Agents:       claude, codex, agy (update anytime via: ai-update)
 
  --- Copy & send to user -------------------------------------------
  SSH:          ssh ${TARGET_USER}@${PUBLIC_IP}
@@ -495,7 +505,7 @@ cat <<EOF
    2. Log in to personal AI subscriptions (one-time OAuth):
       claude
       codex
-      gemini
+      agy
 
    3. SSH sessions auto-attach to tmux ('main').
       If connection drops, agents keep running in the background.
