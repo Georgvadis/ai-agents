@@ -277,7 +277,7 @@ fi
 # 5. Node.js 24 LTS, GitHub CLI, Docker, uv
 # ---------------------------------------------------------------------------
 NEED_NODE=true
-if command -v node >/dev/null 2>&1; then
+if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
   NODE_MAJOR=$(node -v | sed -E 's/^v([0-9]+).*/\1/')
   if [[ "$NODE_MAJOR" -ge 22 ]]; then
     NEED_NODE=false
@@ -335,7 +335,7 @@ log "Installing Claude Code (native installer)..."
 run_as_user "curl -fsSL https://claude.ai/install.sh | bash"
 
 log "Installing OpenAI Codex CLI and Google Gemini CLI..."
-run_as_user "export PATH='${TARGET_HOME}/.npm-global/bin:\$PATH' && npm install -g @openai/codex @google/gemini-cli"
+run_as_user "export PATH=\"${TARGET_HOME}/.npm-global/bin:\$PATH\" && npm install -g @openai/codex @google/gemini-cli"
 
 # ---------------------------------------------------------------------------
 # 7. tmux config, ai-update helper, and .bashrc integration
