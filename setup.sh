@@ -109,8 +109,28 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 
+mkdir -p /etc/apt/apt.conf.d
+cat > /etc/apt/apt.conf.d/99-dpkg-lock-timeout <<'EOF'
+DPkg::Lock::Timeout "180";
+EOF
+
 apt_get() {
-  apt-get -o DPkg::Lock::Timeout=180 "$@"
+  apt-get -o DPkg::Lock::Timeout=180 "$@" </dev/null
+}
+
+run_remote_script() {
+  local url="$1"
+  local interp="${2:-sh}"
+  local tmp rc=0
+  tmp=$(mktemp)
+  curl -fsSL "$url" -o "$tmp" </dev/null
+  "$interp" "$tmp" </dev/null || rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+
+generate_password() {
+  python3 -c 'import secrets, string; alphabet = string.ascii_letters + string.digits; print("".join(secrets.choice(alphabet) for _ in range(20)))'
 }
 
 # ---------------------------------------------------------------------------
@@ -176,11 +196,7 @@ fi
 
 if [[ "$CREATED_NEW_USER" == true || "$RESET_PASSWORD" == true || -n "$USER_PASSWORD" ]]; then
   if [[ -z "$USER_PASSWORD" ]]; then
-    if command -v openssl >/dev/null 2>&1; then
-      USER_PASSWORD=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 20)
-    else
-      USER_PASSWORD=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20)
-    fi
+    USER_PASSWORD=$(generate_password)
   fi
   printf '%s:%s\n' "$TARGET_USER" "$USER_PASSWORD" | chpasswd
   PASSWORD_DISPLAY="$USER_PASSWORD"
@@ -217,7 +233,7 @@ chmod 600 "${TARGET_HOME}/.ssh/authorized_keys"
 chown -R "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.ssh"
 
 # ---------------------------------------------------------------------------
-# 4. Firewall & SSH hardening
+# 4. Firewall & fail2ban
 # ---------------------------------------------------------------------------
 log "Configuring UFW firewall and fail2ban..."
 ufw default deny incoming
@@ -243,40 +259,6 @@ EOF
 systemctl enable --now fail2ban
 systemctl restart fail2ban
 
-rm -f /etc/ssh/sshd_config.d/99-ai-agents-hardening.conf
-mkdir -p /etc/ssh/sshd_config.d
-
-if [[ "$SSH_ONLY" == true ]]; then
-  if [[ -s "${TARGET_HOME}/.ssh/authorized_keys" ]]; then
-    log "Configuring SSH (--ssh-only: disabling password login; SSH keys verified)..."
-    cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
-PasswordAuthentication no
-PermitRootLogin prohibit-password
-EOF
-  else
-    warn "--ssh-only requested, but no SSH keys found in ${TARGET_HOME}/.ssh/authorized_keys — keeping password login enabled to prevent lockout."
-    cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
-PasswordAuthentication yes
-KbdInteractiveAuthentication no
-PermitRootLogin prohibit-password
-EOF
-  fi
-else
-  log "Configuring SSH (enabling password login for ${TARGET_USER}, protected by fail2ban)..."
-  cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
-PasswordAuthentication yes
-KbdInteractiveAuthentication no
-PermitRootLogin prohibit-password
-EOF
-fi
-
-if sshd -t 2>/dev/null; then
-  systemctl reload ssh.service 2>/dev/null || systemctl restart ssh.socket 2>/dev/null || systemctl reload sshd 2>/dev/null || true
-else
-  warn "sshd -t check failed; removing 01-ai-agents-ssh.conf to avoid lockout."
-  rm -f /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf
-fi
-
 # ---------------------------------------------------------------------------
 # 5. Node.js 24 LTS, GitHub CLI, Docker, uv
 # ---------------------------------------------------------------------------
@@ -291,14 +273,14 @@ fi
 
 if [[ "$NEED_NODE" == true ]]; then
   log "Installing Node.js 24.x LTS..."
-  curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+  run_remote_script "https://deb.nodesource.com/setup_24.x" bash
   apt_get install -y nodejs
 fi
 
 if ! command -v gh >/dev/null 2>&1; then
   log "Installing GitHub CLI (gh)..."
   mkdir -p -m 755 /etc/apt/keyrings
-  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
+  curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg </dev/null | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
   chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list
@@ -311,14 +293,14 @@ if [[ "$INSTALL_DOCKER" == true ]]; then
     log "Docker already installed."
   else
     log "Installing Docker..."
-    curl -fsSL https://get.docker.com | sh
+    run_remote_script "https://get.docker.com" sh
   fi
   systemctl enable --now docker
   usermod -aG docker "$TARGET_USER"
 fi
 
 run_as_user() {
-  su - "$TARGET_USER" -c "$1"
+  su - "$TARGET_USER" -c "$1" </dev/null
 }
 
 if [[ ! -x "${TARGET_HOME}/.local/bin/uv" ]]; then
@@ -423,16 +405,16 @@ chown -R "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}"
 # ---------------------------------------------------------------------------
 if [[ "$WITH_TAILSCALE" == true ]]; then
   log "Installing Tailscale..."
-  curl -fsSL https://tailscale.com/install.sh | sh
+  run_remote_script "https://tailscale.com/install.sh" sh
   warn "Run 'sudo tailscale up' to authenticate this server in your tailnet."
 fi
 
 if [[ "$WITH_CODE_SERVER" == true ]]; then
   log "Installing code-server (bound to 127.0.0.1:8080)..."
-  curl -fsSL https://code-server.dev/install.sh | sh
+  run_remote_script "https://code-server.dev/install.sh" sh
   mkdir -p "${TARGET_HOME}/.config/code-server"
   if [[ ! -f "${TARGET_HOME}/.config/code-server/config.yaml" ]]; then
-    CODE_PW=$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 20 || echo "change-me-now")
+    CODE_PW=$(generate_password)
     cat > "${TARGET_HOME}/.config/code-server/config.yaml" <<EOF
 bind-addr: 127.0.0.1:8080
 auth: password
@@ -442,6 +424,43 @@ EOF
   fi
   chown -R "${TARGET_USER}:${TARGET_USER}" "${TARGET_HOME}/.config/code-server"
   systemctl enable --now "code-server@${TARGET_USER}"
+fi
+
+# ---------------------------------------------------------------------------
+# 9. SSH configuration (applied last so root login isn't altered mid-run)
+# ---------------------------------------------------------------------------
+rm -f /etc/ssh/sshd_config.d/99-ai-agents-hardening.conf
+mkdir -p /etc/ssh/sshd_config.d
+
+if [[ "$SSH_ONLY" == true ]]; then
+  if [[ -s "${TARGET_HOME}/.ssh/authorized_keys" ]]; then
+    log "Configuring SSH (--ssh-only: disabling password login; SSH keys verified)..."
+    cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
+PasswordAuthentication no
+PermitRootLogin prohibit-password
+EOF
+  else
+    warn "--ssh-only requested, but no SSH keys found in ${TARGET_HOME}/.ssh/authorized_keys — keeping password login enabled to prevent lockout."
+    cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
+  fi
+else
+  log "Configuring SSH (enabling password login for ${TARGET_USER}, protected by fail2ban)..."
+  cat > /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf <<'EOF'
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
+fi
+
+if sshd -t 2>/dev/null; then
+  systemctl reload ssh.service 2>/dev/null || systemctl restart ssh.socket 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+else
+  warn "sshd -t check failed; removing 01-ai-agents-ssh.conf to avoid lockout."
+  rm -f /etc/ssh/sshd_config.d/01-ai-agents-ssh.conf
 fi
 
 # ---------------------------------------------------------------------------
